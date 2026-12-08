@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["CodeDemo.types.tsx"],
+  "exclude": []
+}

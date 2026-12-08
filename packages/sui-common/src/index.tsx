@@ -24,4 +24,6 @@ export * from './UserMenu';
 
 // Calendar Booking component
 export * from './CalendarBooking';
+export { CodeDemo } from './CodeDemo/CodeDemo';
+export type { CodeDemoProps, CodeDemoSnippet } from './CodeDemo/CodeDemo';
 

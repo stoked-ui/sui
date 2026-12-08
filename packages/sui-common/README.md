@@ -59,7 +59,47 @@ await LocalDb.init({
 - `compositeColors`.
 - Client-safe upload, publicity, and embed-visibility interfaces.
 - `UserMenu`, `SocialLinks`, and `GrokLoader`.
+- `CodeDemo`, `CodeDemoProps`, and `CodeDemoSnippet`.
 - `useResize` and `useResizeWindow`.
+
+## Code demos
+
+Pass a React preview and the source for each language. Readers can expand the source,
+switch languages, and copy the selected snippet. Sandbox links appear when their URLs
+are supplied.
+
+```tsx
+import { CodeDemo } from '@stoked-ui/common';
+
+const snippets = [
+  { language: 'javascript', label: 'JavaScript', code: 'const label = "Run";' },
+  { language: 'typescript', label: 'TypeScript', code: 'const label: string = "Run";' },
+];
+
+export function ButtonExample() {
+  return <CodeDemo preview={<button type="button">Run</button>} snippets={snippets} />;
+}
+```
+
+Use `codeOnly` to display source immediately without the preview, Show code,
+StackBlitz, or CodeSandbox. Omitting the preview also selects this mode.
+Give each snippet a unique `language` and an optional display `label`.
+
+```tsx
+import { CodeDemo } from '@stoked-ui/common';
+
+export function RequestExample() {
+  return (
+    <CodeDemo
+      codeOnly
+      snippets={[
+        { language: 'bash', label: 'Shell', code: 'curl /api/media' },
+        { language: 'javascript', label: 'JavaScript', code: 'fetch("/api/media");' },
+      ]}
+    />
+  );
+}
+```
 
 ## Integration Notes
 
