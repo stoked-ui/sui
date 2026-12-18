@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
-import { getDb } from 'docs/src/modules/db/mongodb';
+import { getDb, isDbUnavailableError } from 'docs/src/modules/db/mongodb';
 
 export type UserRole = 'admin' | 'client' | 'agent' | 'totally stoked' | 'subscriber' | 'stokd member';
 
@@ -33,6 +33,8 @@ export interface AuthResult {
     clientSlug?: string;
     avatarUrl: string;
     impersonatedId?: string;
+    /** Set when the session was issued without the database (see loginWithGooglePayload). */
+    degraded?: boolean;
   };
 }
 
@@ -45,6 +47,7 @@ export interface AuthTokenPayload {
   clientSlug?: string;
   avatarUrl?: string;
   impersonatedId?: string;
+  degraded?: boolean;
 }
 
 const AUTO_DOMAINS = (process.env.AUTH_AUTO_DOMAINS || 'stokd.cloud,sui.stokd.cloud,consulting.stokd.cloud,stoked-ui.com,stokedconsulting.com,brianstoker.com')
@@ -62,12 +65,16 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 /**
  * Calculates the appropriate user role based on their email and subscription status.
  */
+function isAutoDomainEmail(email: string): boolean {
+  const domain = email.toLowerCase().split('@')[1];
+  return Boolean(domain && AUTO_DOMAINS.includes(domain));
+}
+
 export async function calculateUserRole(email: string): Promise<UserRole> {
   const normalizedEmail = email.toLowerCase();
-  
+
   // 1. Admin Check (Domain based)
-  const domain = normalizedEmail.split('@')[1]?.toLowerCase();
-  if (domain && AUTO_DOMAINS.includes(domain)) {
+  if (isAutoDomainEmail(normalizedEmail)) {
     return 'admin';
   }
 
@@ -218,7 +225,58 @@ async function addToMailingList(email: string) {
   }
 }
 
+export const DEGRADED_SESSION_EXPIRES_IN_SECONDS = 60 * 60;
+
+/**
+ * Session for a Google-verified user issued while MongoDB is unreachable.
+ * Role comes only from the DB-free domain rule; everyone else gets the
+ * baseline 'totally stoked' role. The id is a stable hash of the email (not a
+ * real users._id), so the token is short-lived and flagged degraded.
+ */
+export function createDegradedGoogleAuthResult(email: string, name: string, picture?: string): AuthResult {
+  const normalizedEmail = email.toLowerCase();
+  const id = crypto.createHash('sha256').update(`google:${normalizedEmail}`).digest('hex').slice(0, 24);
+  const role: UserRole = isAutoDomainEmail(normalizedEmail) ? 'admin' : 'totally stoked';
+  const avatarUrl = picture || gravatarUrl(normalizedEmail);
+  const payload: AuthTokenPayload = {
+    sub: id,
+    email: normalizedEmail,
+    role,
+    name,
+    avatarUrl,
+    degraded: true,
+  };
+  const access_token = jwt.sign(payload, JWT_SECRET, { expiresIn: DEGRADED_SESSION_EXPIRES_IN_SECONDS });
+  return {
+    access_token,
+    user: { id, email: normalizedEmail, name, role, avatarUrl, degraded: true },
+  };
+}
+
+/**
+ * Google login. If MongoDB is unreachable, falls back to a short-lived
+ * degraded session instead of failing (AX-AUTH-DEGRADED-GOOGLE-SESSION).
+ */
 export async function loginWithGooglePayload(email: string, name: string, picture?: string): Promise<AuthResult> {
+  try {
+    return await loginWithGooglePayloadFromDb(email, name, picture);
+  } catch (error) {
+    if (!isDbUnavailableError(error)) {
+      throw error;
+    }
+    authLogger.error('[auth] MongoDB unreachable during Google login; issuing degraded session', error);
+    return createDegradedGoogleAuthResult(email, name, picture);
+  }
+}
+
+let authLogger: Pick<Console, 'error'> = console;
+
+/** Test hook: capture auth server logs (null restores console). */
+export function __setAuthLoggerForTests(logger: Pick<Console, 'error'> | null) {
+  authLogger = logger ?? console;
+}
+
+async function loginWithGooglePayloadFromDb(email: string, name: string, picture?: string): Promise<AuthResult> {
   const normalizedEmail = email.toLowerCase();
   const db = await getDb();
   const users = db.collection<User>('users');
